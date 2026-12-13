@@ -151,13 +151,25 @@ ok "manual rollback restores config"      '[[ $(cat "$MATRIX_DIR/Caddyfile") == 
 # coturn repair for older installations (runs inside update_configurations)
 C="$T/coturn"; mkdir -p "$C"
 printf 'services:\n  coturn:\n    image: coturn/coturn:latest\n    container_name: coturn\n    restart: unless-stopped\n  caddy:\n    container_name: caddy\n' > "$C/docker-compose.yml"
-printf 'tls-listening-port=5349\n# Allow TURN over TCP\ntcp-proxy-port=3478\nno-tlsv1\nno-tlsv1_1\nno-tlsv1_2\nno-stun\n' > "$C/coturn.conf"
+printf 'tls-listening-port=5349\nexternal-ip=192.0.2.1\nexternal-ip=2001:db8::1\n# Allow TURN over TCP\ntcp-proxy-port=3478\nno-tlsv1\nno-tlsv1_1\nno-tlsv1_2\nno-cli\nno-stun\n' > "$C/coturn.conf"
 (MATRIX_DIR=$C; fix_coturn; fix_coturn) >/dev/null 2>&1
 ok "coturn: user 0:0 added once"          '(( $(grep -c "^    user: \"0:0\"" "$C/docker-compose.yml") == 1 ))'
 ok "coturn: user only on coturn"          'awk "/^  caddy:/{f=1} f&&/user:/{exit 1}" "$C/docker-compose.yml"'
 ok "coturn: tcp-proxy-port removed"       '! grep -qE "tcp-proxy-port|Allow TURN over TCP" "$C/coturn.conf"'
 ok "coturn: obsolete options removed"     '! grep -qE "^no-tlsv1(_1)?$" "$C/coturn.conf" && grep -q "^no-tlsv1_2$" "$C/coturn.conf"'
+ok "coturn: first external-ip kept, no-cli removed" '[[ $(grep "^external-ip=" "$C/coturn.conf") == external-ip=192.0.2.1 ]] && ! grep -q "^no-cli" "$C/coturn.conf" && grep -q "^no-stun$" "$C/coturn.conf"'
 ok "coturn: proc-user added once"         '(( $(grep -c "^proc-user=nobody" "$C/coturn.conf") == 1 ))'
 ok "repo configs need no repair"          'cp docker-compose.yml coturn.conf "$C/" && (MATRIX_DIR=$C; fix_coturn) >/dev/null 2>&1 && cmp -s coturn.conf "$C/coturn.conf" && cmp -s docker-compose.yml "$C/docker-compose.yml"'
+
+# TLS_CA_FILE: the TLS client trusts a private CA (CI); unset adds nothing
+: > "$LOG"; (unset TLS_CA_FILE; tls_curl -s https://x) >/dev/null 2>&1   # CI sets it globally
+ok "tls_curl: no CA mount by default"     '! grep -q tls-ca "$LOG"'
+: > "$LOG"; TLS_CA_FILE=/ca.pem tls_curl -s https://x >/dev/null 2>&1
+ok "tls_curl: TLS_CA_FILE is mounted"     'grep -q -- "-v /ca.pem:/tls-ca.crt:ro -e CURL_CA_BUNDLE=/tls-ca.crt --network host curlimages" "$LOG"'
+
+# a crash-looping lk-jwt-service must not roll back the update that migrates it away
+broken_jwt() { docker() { [[ $1 == inspect ]] && echo "restarting restarts=5"; return 0; }; curl() { :; }; tls_curl() { :; }; }
+ok "health: livekit-jwt ignored while migrating"  '(broken_jwt; SERVICES=(livekit-jwt); MIGRATE=1; [[ -z $(health_problems x) ]])'
+ok "health: livekit-jwt counts with --no-migrate" '(broken_jwt; SERVICES=(livekit-jwt); MIGRATE=0; [[ -n $(health_problems x) ]])'
 
 exit $fail

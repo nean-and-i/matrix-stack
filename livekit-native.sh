@@ -252,7 +252,7 @@ analyse() {
     fi
     if [[ -z $LK_KEY || -z $LK_SECRET || $LK_KEY == PLACEHOLDER* || $LK_SECRET == PLACEHOLDER* ]]; then
         problem "LiveKit API key/secret not found (livekit_api_key / livekit_api_secret)"
-    elif grep -qE "^ +[\"']?$LK_KEY[\"']? *: *[\"']?$LK_SECRET[\"']? *$" "$MATRIX_DIR/livekit.yaml"; then
+    elif grep -qE "^ +[\"']?${LK_KEY}[\"']? *: *[\"']?${LK_SECRET}[\"']? *$" "$MATRIX_DIR/livekit.yaml"; then
         good "LiveKit API key $LK_KEY matches livekit.yaml"
     else
         problem "key/secret from livekit_api_key/livekit_api_secret are not in livekit.yaml 'keys:'"
@@ -370,7 +370,7 @@ verify() {
     net=$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' tuwunel 2>/dev/null | awk '{print $1}' || true)
     api=${LK_URL/#wss:/https:}
     api=${api/#ws:/http:}
-    if docker run --rm --network "${net:-bridge}" --add-host "$LK_HOST:host-gateway" "$TLS_CLIENT_IMAGE" \
+    if tls_client --network "${net:-bridge}" --add-host "$LK_HOST:host-gateway" "$TLS_CLIENT_IMAGE" \
         -sf -m 10 -o /dev/null "$api/" >/dev/null 2>&1; then
         good "Tuwunel's network reaches LiveKit at $api"
     else

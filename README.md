@@ -197,6 +197,9 @@ sudo ./setup.sh
    moves `m.server` to `caddy_federation_port`. Wait 48 hours, then deploy with
    `true`, so remote servers have dropped their cached well-known.
 
+   `caddy_local_ca_dir` (lab and CI only, empty by default) makes Caddy issue
+   certificates from a private CA instead of Let's Encrypt; see `ci/prepare.sh`.
+
 2. Deploy:
 
 ```bash
@@ -311,6 +314,8 @@ sudo ./setup.sh
 ├── docs/
 │   └── keycloak-integration.md # External Keycloak SSO guide
 ├── tests/                      # Script tests with a fake docker CLI (bash tests/*.test.sh)
+├── ci/                         # End-to-end test kit used by .github/workflows/ci.yml
+├── .github/workflows/ci.yml    # CI pipeline (see "Continuous Integration")
 ├── TODO.md                     # Roadmap / known limitations
 └── ansible/                    # Ansible automation
     ├── site.yml                # Main playbook
@@ -326,6 +331,39 @@ sudo ./setup.sh
         ├── matrix_config/      # Template rendering
         └── deploy/             # Docker Compose deploy
 ```
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on every push to `main`, on pull requests and on
+demand:
+
+| Job | What it checks |
+|-----|----------------|
+| `lint` | bash syntax, ShellCheck (errors block), actionlint, JSON/TOML/YAML parsing, `docker compose config`, `caddy adapt`, `verify-config.sh`, Ansible syntax |
+| `unit` | `tests/*.test.sh` with a fake docker CLI |
+| `render` | Ansible templates for every combination of `tls_post_quantum_only`, `keycloak_enabled` and `caddy_local_ca_dir`, each validated (`ci/render-ansible.sh`) |
+| `e2e-fresh` | `setup.sh` on a new runner, then `update.sh --yes` |
+| `e2e-upgrade` | an older release (lk-jwt-service, TLS without post-quantum, old coturn config) brought up to date by `update.sh`, then `pqc-migrate.sh enforce --now`, `revert` and `enforce` again |
+| `e2e-ansible` | `ansible-playbook site.yml` on the runner, run twice (secrets must stay the same) |
+
+The e2e jobs run the real containers on the runner. `DOMAIN` (`ci.matrix.test`)
+resolves to 127.0.0.1, and a private CA replaces Let's Encrypt (`ci/prepare.sh`).
+After each install `ci/e2e-check.sh` tests the stack as a client would:
+
+- every container runs, and coturn runs as nobody
+- TLS on each port: :443 accepts only post-quantum TLS 1.3; :8448 and :5349
+  accept TLS 1.3 only, classical key exchange allowed
+- the well-known files, CORS and security headers, and Element Web
+- registration needs the token; login, rooms and messages work
+- native MatrixRTC: transports, LiveKit token for room members only, the LiveKit
+  room exists, and the webhook rejects unsigned calls
+- TURN allocations over UDP, TCP and TLS with the credentials Tuwunel issues,
+  and unauthenticated STUN gets no answer
+- the federation endpoints, plus `verify-config.sh`, `firewall.sh check`,
+  `pqc-migrate.sh status/auto` and `update.sh check`
+
+Run it on any disposable Ubuntu 24.04 VM:
+`sudo ci/prepare.sh "$PWD" && (cd /opt/matrix && sudo ./setup.sh) && sudo -E ci/e2e-check.sh`.
 
 ## Operations
 
@@ -383,9 +421,11 @@ undoing the update:
    rollback. Coturn starts as root and drops to `nobody`, and a stray
    `tcp-proxy-port` is removed. Without this, the coturn image (which runs as
    `nobody`) couldn't read `coturn.conf` and silently ran on defaults: no TURN
-   secret, STUN on, no TURNS.
+   secret, STUN on, no TURNS. A second `external-ip` line and `no-cli`, which
+   coturn 4.18+ rejects, are removed too.
 2. **Native MatrixRTC.** If lk-jwt-service is still configured, it runs
-   `livekit-native.sh apply --yes`.
+   `livekit-native.sh apply --yes`. The update's health check ignores
+   lk-jwt-service meanwhile: current images crash-loop on the old settings.
 3. **Post-quantum TLS.** It runs `pqc-migrate.sh auto`, which takes the next
    pending step: it moves federation to :8448 on one update and enforces
    post-quantum TLS on the first update at least 48 hours later. After a

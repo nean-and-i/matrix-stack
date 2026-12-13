@@ -1,0 +1,215 @@
+# CI for the Matrix stack: static checks, unit tests, Ansible renders, and three
+# end-to-end installs on a throw-away runner (DOMAIN -> 127.0.0.1, certificates
+# from a private CA instead of Let's Encrypt, see ci/prepare.sh):
+#   e2e-fresh    setup.sh on a new server, then update.sh
+#   e2e-upgrade  an older release (lk-jwt-service, pre-PQ TLS, old coturn) brought
+#                to the current defaults by update.sh + pqc-migrate.sh
+#   e2e-ansible  the Ansible playbook on the runner itself
+# Each install is checked from a client's point of view by ci/e2e-check.sh.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      legacy_ref:
+        description: Older release that e2e-upgrade starts from
+        default: add852e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOMAIN: ci.matrix.test
+  MATRIX_DIR: /opt/matrix
+  CA_FILE: /opt/matrix/ci-ca/root.crt
+  TLS_CA_FILE: /opt/matrix/ci-ca/root.crt   # update.sh / pqc-migrate.sh / livekit-native.sh trust the CI CA
+  # last commit before native MatrixRTC and post-quantum TLS
+  LEGACY_REF: ${{ inputs.legacy_ref || 'add852e' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Bash syntax
+        run: for f in ./*.sh tests/*.sh ci/*.sh; do bash -n "$f" || exit 1; done
+      - name: ShellCheck (errors block, warnings are listed)
+        run: |
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -x -S error ./*.sh tests/*.sh ci/*.sh
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:stable -x -S warning -f gcc ./*.sh tests/*.sh ci/*.sh || true
+      - name: Workflow lint (actionlint)
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:latest -color
+      - name: Python syntax
+        run: python3 -m py_compile ci/*.py test-stun-check.py
+      - name: JSON, TOML and YAML parse
+        run: |
+          jq empty element-config.json wellknown/matrix/client wellknown/matrix/server ./*.archify.json
+          python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' tuwunel.toml tuwunel.example.toml
+          python3 -c 'import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' livekit.yaml docker-compose.yml \
+            ansible/inventory/group_vars/matrix_servers.yml ansible/site.yml ansible/roles/*/tasks/main.yml
+      - name: docker compose config
+        run: touch turn_shared_secret && docker compose config -q
+      - name: Caddyfile adapts (placeholders filled in)
+        run: |
+          sed -e "s/YOUR_DOMAIN/$DOMAIN/g" -e 's/YOUR_IPV4/192.0.2.10/g' -e 's/YOUR_IPV6/2001:db8::10/g' \
+            -e 's/YOUR_EMAIL/ci@example.org/g' Caddyfile > "$RUNNER_TEMP/Caddyfile"
+          docker run --rm -v "$RUNNER_TEMP/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:latest \
+            caddy adapt --config /etc/caddy/Caddyfile --validate=false > /dev/null
+      - name: verify-config.sh on the repo configs
+        run: bash verify-config.sh
+      - name: Ansible syntax check
+        run: |
+          pipx install --include-deps ansible
+          cd ansible && ansible-playbook site.yml --syntax-check
+
+  unit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unit tests (fake docker CLI)
+        run: |
+          rc=0
+          for t in tests/*.test.sh; do
+            echo "::group::$t"; bash "$t" || rc=1; echo "::endgroup::"
+          done
+          exit $rc
+
+  render:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Ansible
+        run: pipx install --include-deps ansible
+      - name: Render and validate every switch combination
+        run: bash ci/render-ansible.sh "$RUNNER_TEMP/render"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ansible-renders
+          path: ${{ runner.temp }}/render
+
+  e2e-fresh:
+    needs: [lint, unit, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare runner (hosts entry, CI CA, configs in /opt/matrix)
+        run: sudo -E ci/prepare.sh "$GITHUB_WORKSPACE"
+      - name: setup.sh
+        run: cd "$MATRIX_DIR" && sudo ./setup.sh
+      - name: End-to-end checks
+        run: sudo -E ci/e2e-check.sh
+      - name: update.sh (same images; recreate, health check, migrations are no-ops)
+        run: cd "$MATRIX_DIR" && sudo -E ./update.sh --yes
+      - name: End-to-end checks after the update (data kept, users log in again)
+        run: sudo -E ci/e2e-check.sh
+      - name: Logs
+        if: failure()
+        run: cd "$MATRIX_DIR" && sudo docker compose ps -a && sudo docker compose logs --tail 150
+
+  e2e-upgrade:
+    needs: [lint, unit, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Install the older release (${{ env.LEGACY_REF }})
+        run: |
+          mkdir "$RUNNER_TEMP/legacy"
+          git archive "$LEGACY_REF" | tar -x -C "$RUNNER_TEMP/legacy"
+          sudo -E ci/prepare.sh "$RUNNER_TEMP/legacy"
+          cd "$MATRIX_DIR" && sudo ./setup.sh
+      - name: The old stack is what we upgrade from
+        run: |
+          # "! cmd || exit 1": bash -e does not stop on a failed negation
+          set -x
+          sudo docker inspect livekit-jwt >/dev/null   # current lk-jwt images crash-loop on this old config
+          sudo grep -q ':443"' "$MATRIX_DIR/wellknown/matrix/server"
+          ! sudo grep -q tls_pq_strict "$MATRIX_DIR/Caddyfile" || exit 1
+          sudo grep -q '^tcp-proxy-port=' "$MATRIX_DIR/coturn.conf"
+      - name: Copy this checkout's scripts, then update.sh
+        run: |
+          sudo install -m 755 update.sh livekit-native.sh pqc-migrate.sh verify-config.sh firewall.sh setup.sh "$MATRIX_DIR/"
+          cd "$MATRIX_DIR" && sudo -E ./update.sh --yes
+      - name: update.sh migrated to native MatrixRTC and moved federation
+        run: |
+          set -x
+          ! sudo docker inspect livekit-jwt >/dev/null || exit 1
+          ! sudo grep -q '^  livekit-jwt:' "$MATRIX_DIR/docker-compose.yml" || exit 1
+          sudo grep -q '^\[global.livekit\]' "$MATRIX_DIR/tuwunel.toml"
+          sudo grep -q "\"$DOMAIN:8448\"" "$MATRIX_DIR/wellknown/matrix/server"
+          sudo test -f "$MATRIX_DIR/.pqc-federation-moved"
+          sudo grep -q 'user: "0:0"' "$MATRIX_DIR/docker-compose.yml"
+          ! sudo grep -q '^tcp-proxy-port=' "$MATRIX_DIR/coturn.conf" || exit 1
+      - name: Within 48h, auto waits and :443 still accepts classical clients
+        run: |
+          cd "$MATRIX_DIR" && sudo -E ./pqc-migrate.sh auto | tee "$RUNNER_TEMP/auto.log"
+          grep -q 'enforce runs on an update after' "$RUNNER_TEMP/auto.log"
+          docker run --rm --network host -v "$CA_FILE:/ca.crt:ro" curlimages/curl:latest --cacert /ca.crt -sf \
+            --resolve "$DOMAIN:443:127.0.0.1" --curves X25519 -o /dev/null "https://$DOMAIN/_matrix/client/versions"
+      - name: pqc-migrate.sh enforce --now
+        run: cd "$MATRIX_DIR" && sudo -E ./pqc-migrate.sh enforce --now
+      - name: End-to-end checks (upgraded stack)
+        run: sudo -E ci/e2e-check.sh
+      - name: pqc-migrate.sh revert, auto keeps it off, enforce again
+        run: |
+          cd "$MATRIX_DIR"
+          sudo -E ./pqc-migrate.sh revert
+          docker run --rm --network host -v "$CA_FILE:/ca.crt:ro" curlimages/curl:latest --cacert /ca.crt -sf \
+            --resolve "$DOMAIN:443:127.0.0.1" --curves X25519 -o /dev/null "https://$DOMAIN/_matrix/client/versions"
+          sudo -E ./pqc-migrate.sh auto | tee "$RUNNER_TEMP/auto.log"
+          grep -q 'reverted manually' "$RUNNER_TEMP/auto.log"
+          sudo -E ./pqc-migrate.sh enforce --now
+      - name: End-to-end checks (after revert + enforce)
+        run: sudo -E ci/e2e-check.sh
+      - name: Logs
+        if: failure()
+        run: cd "$MATRIX_DIR" && sudo docker compose ps -a && sudo docker compose logs --tail 150
+
+  e2e-ansible:
+    needs: [lint, unit, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Ansible
+        run: pipx install --include-deps ansible
+      - name: Prepare runner (hosts entry, CI CA, compose override)
+        run: sudo -E ci/prepare.sh
+      - name: ansible-playbook site.yml (local connection)
+        run: |
+          cat > ansible/inventory/ci.yml <<'EOF'
+          all:
+            children:
+              matrix_servers:
+                hosts:
+                  localhost:
+                    ansible_connection: local
+                    ansible_python_interpreter: /usr/bin/python3
+          EOF
+          ip=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+          echo "{\"matrix_domain\": \"$DOMAIN\", \"matrix_admin_email\": \"ci@example.org\",
+            \"matrix_server_ipv4\": \"$ip\", \"caddy_local_ca_dir\": \"/ci-ca\"}" > "$RUNNER_TEMP/ci-vars.json"
+          cd ansible && ansible-playbook -i inventory/ci.yml site.yml -e "@$RUNNER_TEMP/ci-vars.json"
+      - name: End-to-end checks
+        run: sudo -E ci/e2e-check.sh
+      - name: Second run keeps the secrets (idempotent), users log in again
+        run: |
+          before=$(sudo sha256sum "$MATRIX_DIR"/{registration_token,turn_shared_secret,livekit_api_key,livekit_api_secret})
+          cd ansible && ansible-playbook -i inventory/ci.yml site.yml -e "@$RUNNER_TEMP/ci-vars.json"
+          [[ $(sudo sha256sum "$MATRIX_DIR"/{registration_token,turn_shared_secret,livekit_api_key,livekit_api_secret}) == "$before" ]]
+      - name: End-to-end checks after the second run
+        run: sudo -E ci/e2e-check.sh
+      - name: Logs
+        if: failure()
+        run: cd "$MATRIX_DIR" && sudo docker compose ps -a && sudo docker compose logs --tail 150

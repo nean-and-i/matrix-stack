@@ -21,6 +21,27 @@
   ansible.builtin.pause:
     seconds: 30
 
+# coturn reads its TLS certificate only at start; on a first install Caddy
+# obtains it after coturn started, so TURNS (5349) needs a restart
+- name: Wait for Caddy's certificate
+  ansible.builtin.shell: >
+    docker compose exec -T caddy sh -c
+    "ls /data/caddy/certificates/*/{{ matrix_domain }}/{{ matrix_domain }}.crt"
+  args:
+    chdir: "{{ matrix_install_dir }}"
+  register: caddy_cert
+  retries: 24
+  delay: 5
+  until: caddy_cert.rc == 0
+  changed_when: false
+  failed_when: false
+
+- name: Restart coturn to load the certificate
+  ansible.builtin.shell: docker compose restart coturn
+  args:
+    chdir: "{{ matrix_install_dir }}"
+  when: caddy_cert.rc == 0
+
 - name: Check container status
   ansible.builtin.shell: docker compose ps --format json
   args:

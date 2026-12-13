@@ -69,8 +69,13 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+# docker run for the TLS client; TLS_CA_FILE adds a private CA to trust (CI, test labs)
+tls_client() {
+    docker run --rm ${TLS_CA_FILE:+-v "$TLS_CA_FILE:/tls-ca.crt:ro" -e CURL_CA_BUNDLE=/tls-ca.crt} "$@"
+}
+
 tls_curl() {
-    docker run --rm --network host "$TLS_CLIENT_IMAGE" "$@"
+    tls_client --network host "$TLS_CLIENT_IMAGE" "$@"
 }
 
 # SERVICES follows docker-compose.yml, so adding or removing a service there needs
@@ -242,7 +247,8 @@ registration_token = \"${REGISTRATION_TOKEN}\"" "$MATRIX_DIR/tuwunel.toml"
 
 # Older installations: the coturn image runs as nobody and could not read
 # coturn.conf (640) or Caddy's certificate, so coturn silently used its defaults
-# (no auth secret, STUN on, no TURNS); tcp-proxy-port also disabled TURNS.
+# (no auth secret, STUN on, no TURNS); tcp-proxy-port also disabled TURNS, and
+# coturn 4.18+ rejects a second external-ip line and no-cli.
 # Runs before the containers are recreated, so the update's backup and rollback cover it.
 fix_coturn() {
     local c="$MATRIX_DIR/coturn.conf" d="$MATRIX_DIR/docker-compose.yml"
@@ -256,6 +262,12 @@ fix_coturn() {
     if grep -qE '^tcp-proxy-port=|^no-tlsv1(_1)?$' "$c"; then
         sed -i.tmp -E '/^# Allow TURN over TCP$/d; /^tcp-proxy-port=/d; /^no-tlsv1(_1)?$/d' "$c" && rm -f "$c.tmp"
         log_info "✓ coturn.conf: removed tcp-proxy-port and obsolete no-tlsv1 options"
+    fi
+    # coturn 4.18+: a second external-ip line is an error, no-cli is gone (CLI is off by default)
+    if (( $(grep -c '^external-ip=' "$c") > 1 )) || grep -q '^no-cli$' "$c"; then
+        awk '/^external-ip=/ && seen++ {next} $0 == "no-cli" {next} {print}' "$c" > "$c.tmp" \
+            && cat "$c.tmp" > "$c" && rm -f "$c.tmp"
+        log_info "✓ coturn.conf: one external-ip line, no-cli removed (coturn 4.18+)"
     fi
     if ! grep -q '^proc-user=' "$c"; then
         printf '\n# Started as root (docker-compose user "0:0") to read this file and the TLS\n# certificate; runs as nobody after initialisation.\nproc-user=nobody\nproc-group=nogroup\n' >> "$c"
@@ -526,6 +538,9 @@ backup_volumes() {
 health_problems() {
     local domain=$1 s st
     for s in "${SERVICES[@]}"; do
+        # run_migrations replaces lk-jwt-service right after this check; current
+        # lk-jwt-service images no longer start with the old LIVEKIT_* settings
+        [[ $s == livekit-jwt ]] && (( MIGRATE )) && continue
         # a missing container still prints an empty line, hence || st=, not || echo
         st=$(docker inspect --format '{{.State.Status}} restarts={{.RestartCount}}' "$s" 2>/dev/null) || st="missing"
         [[ $st == "running restarts=0" ]] || echo "$s: $st"

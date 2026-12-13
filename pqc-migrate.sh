@@ -133,7 +133,7 @@ probe_tls() { probe_with tls_curl "$1" "$2" --resolve "$DOMAIN:$1:127.0.0.1" "${
 from_tuwunel() {
     local net
     net=$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' tuwunel 2>/dev/null | awk '{print $1}' || true)
-    docker run --rm --network "${net:-bridge}" --add-host "$DOMAIN:host-gateway" "$TLS_CLIENT_IMAGE" "$@"
+    tls_client --network "${net:-bridge}" --add-host "$DOMAIN:host-gateway" "$TLS_CLIENT_IMAGE" "$@"
 }
 
 native_rtc() { grep -q '^\[global\.livekit\]' "$MATRIX_DIR/tuwunel.toml"; }
@@ -264,7 +264,7 @@ fed_port_discoverable() {
         log_error "Federation is on :$FED_PORT, and neither dig nor host is installed to check its SRV record."
         return 1
     fi
-    if grep -qE "[[:space:]]$FED_PORT[[:space:]]+$DOMAIN\.?$" <<< "$srv"; then
+    if grep -qE "[[:space:]]${FED_PORT}[[:space:]]+$DOMAIN\.?$" <<< "$srv"; then
         log_info "  ✓ SRV _matrix-fed._tcp.$DOMAIN -> :$FED_PORT"
         return 0
     fi

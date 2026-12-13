@@ -51,6 +51,12 @@
 - [x] Coturn read neither its config nor the certificate (image runs as `nobody`): now starts as root and drops via `proc-user`; removed `tcp-proxy-port`, which disabled TURNS and broke TURN over TCP
 - [x] TURNS probes use `--no-alpn` (coturn refuses curl's HTTP ALPN); dropped `no-tlsv1` / `no-tlsv1_1`, no longer coturn options
 - [x] Host-side HTTPS checks (setup.sh, docs) use an OpenSSL 3.5 curl container: the host's curl can't reach a post-quantum-only :443
+- [x] CI pipeline (GitHub Actions): lint, unit tests, Ansible render matrix, and end-to-end runs for a fresh install, an upgrade from the lk-jwt/pre-PQ release, and Ansible (`ci/`)
+- [x] `update.sh` no longer rolls back old installs whose lk-jwt-service crash-loops (current images need app-service tokens); the native migration replaces it
+- [x] `update.sh` repairs coturn 4.18+ breakers in old configs: a second `external-ip` line, `no-cli`
+- [x] `verify-config.sh` accepts configured servers (real IP and server name; Ansible's 32-hex registration token)
+- [x] coturn restarted once Caddy has the first certificate (setup.sh + Ansible), so TURNS works right after install
+- [x] Ansible applies changed configs (flush_handlers) before the deploy checks, not after
 
 ## Open
 
