@@ -72,3 +72,8 @@
     owner: root
     group: root
     mode: "{{ config_file_mode }}"
+
+# Restart now, not at the end of the play: the deploy role's health checks must
+# see the new configuration, and nothing may restart after them
+- name: Apply changed configuration before the deploy checks
+  ansible.builtin.meta: flush_handlers

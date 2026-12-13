@@ -1,0 +1,9 @@
+---
+# CI values for ci/ansible-render.yml (fixed test secrets)
+matrix_domain: ci.matrix.test
+matrix_admin_email: ci@example.org
+matrix_server_ipv4: 192.0.2.10
+registration_token: 0123456789abcdef0123456789abcdef   # Ansible: token_hex(16)
+turn_shared_secret: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+livekit_api_key: APIcitest
+livekit_api_secret: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210

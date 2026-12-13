@@ -1,0 +1,33 @@
+---
+# Renders the matrix_config templates into render_dir, without a server
+# (ci/render-ansible.sh). Secrets are fixed test values.
+- name: Render Matrix stack templates
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:   # vars_files beat play vars, so the CI values come as a second file
+    - ../ansible/inventory/group_vars/matrix_servers.yml
+    - ansible-render-vars.yml
+  vars:
+    templates_dir: "{{ playbook_dir }}/../ansible/roles/matrix_config/templates"
+  tasks:
+    - name: Create output directories
+      ansible.builtin.file:
+        path: "{{ render_dir }}/wellknown/matrix"
+        state: directory
+        mode: "0755"
+
+    - name: Render templates
+      ansible.builtin.template:
+        src: "{{ templates_dir }}/{{ item.src }}"
+        dest: "{{ render_dir }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - { src: docker-compose.yml.j2, dest: docker-compose.yml }
+        - { src: tuwunel.toml.j2, dest: tuwunel.toml }
+        - { src: Caddyfile.j2, dest: Caddyfile }
+        - { src: coturn.conf.j2, dest: coturn.conf }
+        - { src: livekit.yaml.j2, dest: livekit.yaml }
+        - { src: element-config.json.j2, dest: element-config.json }
+        - { src: wellknown-server.json.j2, dest: wellknown/matrix/server }
+        - { src: wellknown-client.json.j2, dest: wellknown/matrix/client }

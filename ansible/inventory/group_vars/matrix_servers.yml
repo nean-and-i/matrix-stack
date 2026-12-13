@@ -36,6 +36,10 @@ caddy_federation_port: 8448
 # wait 48h for remote well-known caches, then deploy with true.
 # Another federation port than 8448 needs an SRV record _matrix-fed._tcp.<domain>.
 tls_post_quantum_only: true
+# Lab/CI only: issue certificates from a private CA instead of Let's Encrypt.
+# Directory inside the caddy container holding root.crt and root.key (mount it
+# with a docker-compose.override.yml); clients must trust that CA. Empty = ACME.
+caddy_local_ca_dir: ""
 
 # ── Coturn (TURN/STUN for 1:1 calls) ─────────────────────────────
 coturn_listening_port: 3478

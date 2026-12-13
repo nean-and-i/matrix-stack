@@ -4,6 +4,18 @@
 
 {
 	email {{ matrix_admin_email }}
+{% if caddy_local_ca_dir %}
+	local_certs
+	skip_install_trust
+	pki {
+		ca local {
+			root {
+				cert {{ caddy_local_ca_dir }}/root.crt
+				key {{ caddy_local_ca_dir }}/root.key
+			}
+		}
+	}
+{% endif %}
 }
 
 {% if tls_post_quantum_only %}

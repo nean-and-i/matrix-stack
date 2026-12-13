@@ -270,6 +270,15 @@ start_services() {
     log_info "Waiting for services to start (30 seconds)..."
     sleep 30
 
+    # coturn reads its TLS certificate only at start; on a first install Caddy
+    # obtains it after coturn started, so TURNS (5349) needs a restart
+    local i
+    for i in $(seq 1 24); do
+        docker compose exec -T caddy sh -c "ls /data/caddy/certificates/*/$DOMAIN/$DOMAIN.crt" >/dev/null 2>&1 && break
+        sleep 5
+    done
+    docker compose restart coturn
+
     # Check service status
     docker compose ps
 }

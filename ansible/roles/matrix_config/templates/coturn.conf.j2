@@ -30,8 +30,8 @@ static-auth-secret={{ turn_shared_secret }}
 # Caddy's Let's Encrypt certs are mounted read-only from caddy_data volume.
 # caddy_data is mounted at /etc/coturn/caddy-data in the coturn container.
 # Update paths below with YOUR_DOMAIN after configuring.
-cert=/etc/coturn/caddy-data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{{ matrix_domain }}/{{ matrix_domain }}.crt
-pkey=/etc/coturn/caddy-data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{{ matrix_domain }}/{{ matrix_domain }}.key
+cert=/etc/coturn/caddy-data/caddy/certificates/{{ 'local' if caddy_local_ca_dir else 'acme-v02.api.letsencrypt.org-directory' }}/{{ matrix_domain }}/{{ matrix_domain }}.crt
+pkey=/etc/coturn/caddy-data/caddy/certificates/{{ 'local' if caddy_local_ca_dir else 'acme-v02.api.letsencrypt.org-directory' }}/{{ matrix_domain }}/{{ matrix_domain }}.key
 
 # Quota and permissions - UNLIMITED for better performance
 # Remove quota restrictions for production use
