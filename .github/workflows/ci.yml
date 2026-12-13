@@ -37,7 +37,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Bash syntax
         run: for f in ./*.sh tests/*.sh ci/*.sh; do bash -n "$f" || exit 1; done
       - name: ShellCheck (errors block, warnings are listed)
@@ -72,7 +72,7 @@ jobs:
   unit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Unit tests (fake docker CLI)
         run: |
           rc=0
@@ -84,7 +84,7 @@ jobs:
   render:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Ansible
         run: pipx install --include-deps ansible
       - name: Render and validate every switch combination
@@ -100,7 +100,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Prepare runner (hosts entry, CI CA, configs in /opt/matrix)
         run: sudo -E ci/prepare.sh "$GITHUB_WORKSPACE"
       - name: setup.sh
@@ -120,7 +120,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - name: Install the older release (${{ env.LEGACY_REF }})
@@ -181,7 +181,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Ansible
         run: pipx install --include-deps ansible
       - name: Prepare runner (hosts entry, CI CA, compose override)

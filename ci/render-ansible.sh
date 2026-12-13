@@ -9,6 +9,7 @@ set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$(mktemp -d)}
+mkdir -p "$OUT"
 CADDY_IMAGE=caddy:latest
 FAILS=0
 
