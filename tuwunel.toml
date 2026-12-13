@@ -40,11 +40,24 @@ turn_ttl = 3600  # 1 hour (clients auto-refresh before expiry)
 # Well-known configuration for MatrixRTC / Element Call (MSC4143)
 [global.well_known]
 client = "https://YOUR_DOMAIN"
-server = "YOUR_DOMAIN:443"
+server = "YOUR_DOMAIN:8448"
 
+# Clients that only know the "livekit" transport type (Element Call 0.28.1/0.28.2,
+# Element X 26.11+). Its url must equal [global.livekit] url exactly.
 [[global.well_known.rtc_transports]]
 type = "livekit"
-livekit_service_url = "https://YOUR_DOMAIN/lk-jwt"
+url = "wss://YOUR_DOMAIN/livekit-sfu"
+
+# Native MatrixRTC: Tuwunel checks room membership and issues the LiveKit tokens
+# itself (no lk-jwt-service). Keys must match livekit.yaml (set by setup.sh);
+# changing them needs a restart, not a reload.
+[global.livekit]
+url = "wss://YOUR_DOMAIN/livekit-sfu"
+api_key = "PLACEHOLDER_LIVEKIT_KEY"
+api_secret = "PLACEHOLDER_LIVEKIT_SECRET"
+# Users of other servers can join and receive. To let them send audio/video
+# through this SFU (your bandwidth), list their servers, e.g. ['^example\.org$']
+# remote_publish_servers = []
 
 # # Keycloak SSO (External Identity Provider)
 # [[global.identity_provider]]

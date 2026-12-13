@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Group call with native MatrixRTC",
+    "output": ".archify/callflow.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "Matrix client",
+      "sublabel": "Element Web / X / Call"
+    },
+    {
+      "id": "tuwunel",
+      "type": "backend",
+      "label": "Tuwunel",
+      "sublabel": "via Caddy :443 (PQ)",
+      "explanation": "Homeserver with [global.livekit] (Tuwunel 2.1+). It checks room membership, creates the LiveKit room and signs the LiveKit token itself, so there is no lk-jwt-service. It announces this as org.matrix.msc4195.stable."
+    },
+    {
+      "id": "livekit",
+      "type": "backend",
+      "label": "LiveKit SFU",
+      "sublabel": "via Caddy /livekit-sfu",
+      "explanation": "Selective forwarding unit. Signalling arrives through Caddy at /livekit-sfu; media flows directly over UDP 50000-60000 with TCP 7881 as fallback. Its webhook reports room events to Tuwunel."
+    }
+  ],
+  "messages": [
+    {
+      "id": "ask-transports",
+      "from": "client",
+      "to": "tuwunel",
+      "y": 165,
+      "label": "get RTC transports",
+      "variant": "default",
+      "note": "rtc_transports: type livekit, url wss://DOMAIN/livekit-sfu"
+    },
+    {
+      "id": "transports",
+      "from": "tuwunel",
+      "to": "client",
+      "y": 225,
+      "label": "LiveKit transport",
+      "variant": "return"
+    },
+    {
+      "id": "ask-token",
+      "from": "client",
+      "to": "tuwunel",
+      "y": 265,
+      "label": "request call token",
+      "variant": "emphasis",
+      "note": "Tuwunel checks that the caller has joined the room"
+    },
+    {
+      "id": "create-room",
+      "from": "tuwunel",
+      "to": "livekit",
+      "y": 325,
+      "label": "create room (API key)",
+      "variant": "security",
+      "note": "public URL via host-gateway + Caddy (PQ TLS)"
+    },
+    {
+      "id": "room-ok",
+      "from": "livekit",
+      "to": "tuwunel",
+      "y": 385,
+      "label": "room ready",
+      "variant": "return"
+    },
+    {
+      "id": "token",
+      "from": "tuwunel",
+      "to": "client",
+      "y": 420,
+      "label": "signed LiveKit token",
+      "variant": "return"
+    },
+    {
+      "id": "join",
+      "from": "client",
+      "to": "livekit",
+      "y": 485,
+      "label": "join: WSS /livekit-sfu + token",
+      "variant": "emphasis"
+    },
+    {
+      "id": "media",
+      "from": "client",
+      "to": "livekit",
+      "y": 525,
+      "label": "media: UDP 50000-60000",
+      "variant": "emphasis",
+      "note": "TCP 7881 when UDP is blocked"
+    },
+    {
+      "id": "webhook",
+      "from": "livekit",
+      "to": "tuwunel",
+      "y": 595,
+      "label": "webhook: room events",
+      "variant": "dashed",
+      "note": "POST /_tuwunel/livekit/webhook, signed with the API key; Tuwunel removes callers who left or were banned"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "tuwunel",
+      "from": 265,
+      "to": 420,
+      "type": "backend"
+    },
+    {
+      "participant": "livekit",
+      "from": 485,
+      "to": 595,
+      "type": "backend"
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 440,
+      "label": "Token from Tuwunel"
+    },
+    {
+      "from": 465,
+      "to": 550,
+      "label": "Join and media"
+    },
+    {
+      "from": 575,
+      "to": 665,
+      "label": "Room events"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "No lk-jwt-service",
+      "items": [
+        "Tuwunel issues LiveKit tokens itself (org.matrix.msc4195.stable)",
+        ".well-known/matrix/client lists no rtc_foci",
+        "Needs Element Call 0.28.1+ and Element X 26.11+",
+        "All HTTPS here is :443: TLS 1.3 + X25519MLKEM768 only"
+      ]
+    }
+  ]
+}

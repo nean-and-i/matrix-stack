@@ -2,6 +2,8 @@ services:
   tuwunel:
     image: ghcr.io/matrix-construct/tuwunel:latest
     container_name: tuwunel
+    extra_hosts:   # Tuwunel calls the LiveKit API at its public URL, through Caddy
+      - "YOUR_DOMAIN:host-gateway"
     restart: unless-stopped
     platform: linux/amd64
     logging:
@@ -83,39 +85,14 @@ services:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     command: ["--config", "/etc/livekit.yaml"]
 
-  # ── LiveKit JWT Service ─────────────────────────────────────────
-  # Bridges Matrix authentication → LiveKit JWT tokens.
-  # Element Call requests tokens from this service before connecting
-  # to the LiveKit SFU.
-  livekit-jwt:
-    image: ghcr.io/element-hq/lk-jwt-service:latest
-    container_name: livekit-jwt
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "1m"
-        max-file: "3"
-    environment:
-      - LK_JWT_PORT=8080
-      - LIVEKIT_URL=wss://YOUR_DOMAIN/livekit-sfu
-      - LIVEKIT_KEY=PLACEHOLDER_LIVEKIT_KEY
-      - LIVEKIT_SECRET=PLACEHOLDER_LIVEKIT_SECRET
-      - LIVEKIT_FULL_ACCESS_HOMESERVERS=YOUR_DOMAIN
-    networks:
-      - matrix_internal
-    expose:
-      - "8080"
-    extra_hosts:
-      - "YOUR_DOMAIN:host-gateway"
-    depends_on:
-      - livekit
-
   # ── Coturn TURN/STUN ────────────────────────────────────────────
   # Relay server for 1:1 WebRTC calls (NAT traversal fallback).
   coturn:
     image: coturn/coturn:latest
     container_name: coturn
+    # Starts as root to read coturn.conf (mode 640) and Caddy's certificates
+    # (root-only), then drops to nobody:nogroup itself (proc-user in coturn.conf).
+    user: "0:0"
     restart: unless-stopped
     logging:
       driver: json-file

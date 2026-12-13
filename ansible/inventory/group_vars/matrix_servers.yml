@@ -16,7 +16,6 @@ tuwunel_image: "ghcr.io/matrix-construct/tuwunel:latest"
 caddy_image: "caddy:latest"
 element_image: "vectorim/element-web:latest"
 livekit_image: "livekit/livekit-server:latest"
-livekit_jwt_image: "ghcr.io/element-hq/lk-jwt-service:latest"
 coturn_image: "coturn/coturn:latest"
 
 # ── Tuwunel (Matrix Homeserver) ───────────────────────────────────
@@ -31,6 +30,12 @@ tuwunel_allow_presence: true
 caddy_http_port: 80
 caddy_https_port: 443
 caddy_federation_port: 8448
+# Post-quantum TLS: :443 accepts only TLS 1.3 + hybrid X25519MLKEM768; the
+# federation port and TURNS accept TLS 1.3 with classical groups too.
+# Existing server: deploy once with false (federation moves to the port above),
+# wait 48h for remote well-known caches, then deploy with true.
+# Another federation port than 8448 needs an SRV record _matrix-fed._tcp.<domain>.
+tls_post_quantum_only: true
 
 # ── Coturn (TURN/STUN for 1:1 calls) ─────────────────────────────
 coturn_listening_port: 3478
@@ -50,9 +55,6 @@ livekit_room_empty_timeout: 300
 livekit_room_departure_timeout: 20
 livekit_log_level: "info"
 livekit_pion_log_level: "warn"
-
-# ── LiveKit JWT Service ───────────────────────────────────────────
-livekit_jwt_port: 8080
 
 # ── Element Web ───────────────────────────────────────────────────
 element_brand: "Element"
