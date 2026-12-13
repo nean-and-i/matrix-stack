@@ -2,6 +2,8 @@ services:
   tuwunel:
     image: {{ tuwunel_image }}
     container_name: tuwunel
+    extra_hosts:   # Tuwunel calls the LiveKit API at its public URL, through Caddy
+      - "{{ matrix_domain }}:host-gateway"
     restart: unless-stopped
     platform: linux/amd64
     logging:
@@ -76,34 +78,12 @@ services:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     command: ["--config", "/etc/livekit.yaml"]
 
-  livekit-jwt:
-    image: {{ livekit_jwt_image }}
-    container_name: livekit-jwt
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "1m"
-        max-file: "3"
-    environment:
-      - LK_JWT_PORT={{ livekit_jwt_port }}
-      - LIVEKIT_URL=wss://{{ matrix_domain }}/livekit-sfu
-      - LIVEKIT_KEY={{ livekit_api_key }}
-      - LIVEKIT_SECRET={{ livekit_api_secret }}
-      - LIVEKIT_FULL_ACCESS_HOMESERVERS={{ matrix_domain }}
-    networks:
-      - matrix_internal
-    expose:
-      - "{{ livekit_jwt_port }}"
-    extra_hosts:
-      - "{{ matrix_domain }}:host-gateway"
-    depends_on:
-      - livekit
-      - caddy
-
   coturn:
     image: {{ coturn_image }}
     container_name: coturn
+    # Starts as root to read coturn.conf (mode 640) and Caddy's certificates
+    # (root-only), then drops to nobody:nogroup itself (proc-user in coturn.conf).
+    user: "0:0"
     restart: unless-stopped
     logging:
       driver: json-file

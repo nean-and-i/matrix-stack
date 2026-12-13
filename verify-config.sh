@@ -28,7 +28,7 @@ check_file_exists() {
         return 0
     else
         echo -e "${RED}✗${NC} Missing: $1"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
         return 1
     fi
 }
@@ -42,7 +42,7 @@ check_placeholder() {
     if grep -q "$pattern" "$file" 2>/dev/null; then
         echo -e "${YELLOW}⚠${NC}  $description in $file"
         echo -e "    ${YELLOW}Found: $(grep "$pattern" "$file" | head -1 | xargs)${NC}"
-        ((WARNINGS++))
+        WARNINGS=$((WARNINGS + 1))
         return 1
     else
         echo -e "${GREEN}✓${NC} $description properly configured"
@@ -69,10 +69,10 @@ if grep -q 'address = "0.0.0.0"' tuwunel.toml 2>/dev/null; then
 elif grep -q 'address = \["127.0.0.1"' tuwunel.toml 2>/dev/null; then
     echo -e "${RED}✗${NC} ERROR: Tuwunel only listening on localhost - Caddy won't be able to connect!"
     echo -e "   Fix: Change address to \"0.0.0.0\" in tuwunel.toml"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 else
     echo -e "${YELLOW}⚠${NC}  Could not determine Tuwunel listen address"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 # Check registration token
@@ -82,7 +82,7 @@ elif grep -q 'registration_token = "[0-9a-f]\{64\}"' tuwunel.toml 2>/dev/null; t
     echo -e "${GREEN}✓${NC} Registration token already configured"
 else
     echo -e "${RED}✗${NC} Registration token not found or invalid format"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
 # Check server name
@@ -90,7 +90,7 @@ if grep -q 'server_name = "YOUR_DOMAIN"' tuwunel.toml 2>/dev/null; then
     echo -e "${YELLOW}⚠${NC} Server name set to YOUR_DOMAIN placeholder — must be customized before setup"
 else
     echo -e "${YELLOW}⚠${NC}  Server name not found or incorrect"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 echo -e "\n${BLUE}3. Checking Coturn configuration...${NC}"
@@ -102,7 +102,7 @@ elif grep -q 'static-auth-secret=[0-9a-f]\{64\}' coturn.conf 2>/dev/null; then
     echo -e "${GREEN}✓${NC} TURN shared secret already configured"
 else
     echo -e "${RED}✗${NC} TURN shared secret not found or invalid format"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
 # Check external IPs
@@ -110,14 +110,22 @@ if grep -q 'external-ip=YOUR_IPV4' coturn.conf 2>/dev/null; then
     echo -e "${YELLOW}⚠${NC} External IPv4 set to YOUR_IPV4 placeholder — must be customized before setup"
 else
     echo -e "${RED}✗${NC} External IPv4 not found"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
-if grep -q '^external-ip=YOUR_IPV6' coturn.conf 2>/dev/null; then
-    echo -e "${YELLOW}⚠${NC} External IPv6 set to YOUR_IPV6 placeholder — must be customized before setup"
-else
-    echo -e "${YELLOW}⚠${NC}  External IPv6 not active (commented out)"
-    ((WARNINGS++))
+if (( $(grep -c '^external-ip=' coturn.conf 2>/dev/null) > 1 )); then
+    echo -e "${RED}✗${NC} More than one external-ip line — coturn 4.18+ refuses to start TLS with this"
+    ERRORS=$((ERRORS + 1))
+fi
+
+if grep -q '^tcp-proxy-port' coturn.conf 2>/dev/null; then
+    echo -e "${RED}✗${NC} tcp-proxy-port is set — coturn then skips the TLS listener (no TURNS) and expects PROXY protocol on TCP"
+    ERRORS=$((ERRORS + 1))
+fi
+
+if grep -q '^no-cli' coturn.conf 2>/dev/null; then
+    echo -e "${RED}✗${NC} no-cli is set — option removed in coturn 4.18 (CLI is off by default now)"
+    ERRORS=$((ERRORS + 1))
 fi
 
 # Check STUN amplification protection
@@ -125,7 +133,17 @@ if grep -q '^no-stun' coturn.conf 2>/dev/null; then
     echo -e "${GREEN}✓${NC} STUN disabled (amplification protection)"
 else
     echo -e "${RED}✗${NC} STUN not disabled — vulnerable to amplification attacks"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
+fi
+
+# The coturn image runs as nobody, which cannot read coturn.conf (640) or Caddy's
+# certificates: coturn then silently falls back to defaults (no auth secret, STUN on, no TURNS)
+if awk '/^  coturn:/{f=1;next} /^  [a-z]/{f=0} f && /user: *"?0:0"?/{found=1} END{exit !found}' docker-compose.yml 2>/dev/null \
+    && grep -q '^proc-user=' coturn.conf 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} coturn starts as root to read its config and certificate, then drops to proc-user"
+else
+    echo -e "${RED}✗${NC} coturn must start as root (user: \"0:0\") with proc-user set, or it cannot read coturn.conf"
+    ERRORS=$((ERRORS + 1))
 fi
 
 echo -e "\n${BLUE}4. Checking Docker Compose...${NC}"
@@ -136,7 +154,7 @@ for service in tuwunel caddy coturn element; do
         echo -e "${GREEN}✓${NC} Service defined: $service"
     else
         echo -e "${RED}✗${NC} Service missing: $service"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
 done
 
@@ -145,7 +163,7 @@ if grep -q "network_mode: host" docker-compose.yml 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Coturn using host networking (required for TURN)"
 else
     echo -e "${RED}✗${NC} Coturn not using host networking - TURN may not work"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
 echo -e "\n${BLUE}5. Checking Caddy configuration...${NC}"
@@ -155,7 +173,7 @@ if grep -q "reverse_proxy tuwunel:8008" Caddyfile 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Caddy configured to proxy to Tuwunel"
 else
     echo -e "${RED}✗${NC} Caddy not configured to proxy to Tuwunel"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
 # Check well-known endpoints
@@ -163,7 +181,7 @@ if grep -q "/.well-known/matrix/" Caddyfile 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Well-known endpoints configured"
 else
     echo -e "${YELLOW}⚠${NC}  Well-known endpoints not found in Caddyfile"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 # Check federation port
@@ -171,7 +189,7 @@ if grep -q "YOUR_DOMAIN:8448" Caddyfile 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Federation port (8448) configured (with YOUR_DOMAIN placeholder)"
 else
     echo -e "${YELLOW}⚠${NC}  Federation port configuration not found"
-    ((WARNINGS++))
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 echo -e "\n${BLUE}6. Checking well-known files...${NC}"
@@ -182,7 +200,7 @@ if [[ -f "wellknown/matrix/server" ]]; then
         echo -e "${GREEN}✓${NC} Server delegation configured"
     else
         echo -e "${RED}✗${NC} Server delegation file malformed"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
 fi
 
@@ -192,7 +210,7 @@ if [[ -f "wellknown/matrix/client" ]]; then
         echo -e "${GREEN}✓${NC} Client discovery configured"
     else
         echo -e "${RED}✗${NC} Client discovery file malformed"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
 fi
 
@@ -203,14 +221,14 @@ if [[ -f "element-config.json" ]]; then
         echo -e "${GREEN}✓${NC} Element configured (with YOUR_DOMAIN placeholder)"
     else
         echo -e "${YELLOW}⚠${NC}  Element base_url not found or incorrect"
-        ((WARNINGS++))
+        WARNINGS=$((WARNINGS + 1))
     fi
 
     if grep -q '"element_call"' element-config.json 2>/dev/null; then
         echo -e "${GREEN}✓${NC} Element Call configuration present"
     else
         echo -e "${RED}✗${NC} Element Call configuration missing (required for group video)"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
 fi
 
@@ -226,14 +244,14 @@ if [[ -f "livekit.yaml" ]]; then
         echo -e "${GREEN}✓${NC} LiveKit API keys configured"
     else
         echo -e "${RED}✗${NC} LiveKit API keys section missing"
-        ((ERRORS++))
+        ERRORS=$((ERRORS + 1))
     fi
 
     if grep -q 'node_ip: "YOUR_IPV4"' livekit.yaml 2>/dev/null; then
         echo -e "${GREEN}✓${NC} LiveKit node_ip set to server IPv4 (YOUR_IPV4 placeholder)"
     else
         echo -e "${YELLOW}⚠${NC}  LiveKit node_ip not found or incorrect"
-        ((WARNINGS++))
+        WARNINGS=$((WARNINGS + 1))
     fi
 fi
 
@@ -242,31 +260,53 @@ if grep -q "  livekit:" docker-compose.yml 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Service defined: livekit"
 else
     echo -e "${RED}✗${NC} Service missing: livekit (required for group video)"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
+# Native MatrixRTC: Tuwunel issues the LiveKit tokens, no lk-jwt-service
 if grep -q "  livekit-jwt:" docker-compose.yml 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} Service defined: livekit-jwt"
+    echo -e "${RED}✗${NC} livekit-jwt service still defined - Tuwunel issues the tokens now (livekit-native.sh migrates)"
+    ERRORS=$((ERRORS + 1))
 else
-    echo -e "${RED}✗${NC} Service missing: livekit-jwt (required for group video auth)"
-    ((ERRORS++))
+    echo -e "${GREEN}✓${NC} No lk-jwt-service (Tuwunel issues LiveKit tokens)"
 fi
 
-if grep -q "LIVEKIT_FULL_ACCESS_HOMESERVERS=" docker-compose.yml 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} LIVEKIT_FULL_ACCESS_HOMESERVERS set (room creation permission for this homeserver)"
-else
-    echo -e "${YELLOW}⚠${NC}  LIVEKIT_FULL_ACCESS_HOMESERVERS not set — lk-jwt-service may deny room creation"
-    ((WARNINGS++))
-fi
-
-# Check well-known rtc_foci
-if [[ -f "wellknown/matrix/client" ]]; then
-    if grep -q 'rtc_foci' wellknown/matrix/client 2>/dev/null; then
-        echo -e "${GREEN}✓${NC} Well-known client has rtc_foci (LiveKit SFU discovery)"
+if grep -q '^\[global\.livekit\]' tuwunel.toml 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} tuwunel.toml has [global.livekit]"
+    lk_url=$(sed -n '/^\[global\.livekit\]/,/^\[/s/^url *= *"\(.*\)"/\1/p' tuwunel.toml | head -n 1)
+    if grep -A3 'rtc_transports' tuwunel.toml | grep -q "^url = \"$lk_url\""; then
+        echo -e "${GREEN}✓${NC} rtc transport url matches [global.livekit] url ($lk_url)"
     else
-        echo -e "${RED}✗${NC} Well-known client missing rtc_foci entry"
-        ((ERRORS++))
+        echo -e "${RED}✗${NC} rtc transport url must equal [global.livekit] url ($lk_url) - clients get 400 otherwise"
+        ERRORS=$((ERRORS + 1))
     fi
+else
+    echo -e "${RED}✗${NC} tuwunel.toml missing [global.livekit] (url, api_key, api_secret)"
+    ERRORS=$((ERRORS + 1))
+fi
+
+if grep -q 'livekit_service_url' tuwunel.toml 2>/dev/null; then
+    echo -e "${RED}✗${NC} tuwunel.toml still points an rtc transport at lk-jwt (livekit_service_url)"
+    ERRORS=$((ERRORS + 1))
+fi
+
+if grep -q '_tuwunel/livekit/webhook' livekit.yaml 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} livekit.yaml sends room events to Tuwunel (webhook)"
+else
+    echo -e "${YELLOW}⚠${NC}  livekit.yaml has no webhook to /_tuwunel/livekit/webhook - departed users keep access up to 1h"
+    WARNINGS=$((WARNINGS + 1))
+fi
+
+if [[ -f "wellknown/matrix/client" ]] && grep -q 'rtc_foci' wellknown/matrix/client 2>/dev/null; then
+    echo -e "${RED}✗${NC} Well-known client still lists rtc_foci - Tuwunel serves call discovery itself"
+    ERRORS=$((ERRORS + 1))
+fi
+
+if grep -qE '^[^#]*(path|handle(_path)?|route)[^#]*/_tuwunel/\*' Caddyfile 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} Caddy routes /_tuwunel/* to Tuwunel (LiveKit webhook, OIDC)"
+else
+    echo -e "${RED}✗${NC} Caddy does not route /_tuwunel/* to Tuwunel"
+    ERRORS=$((ERRORS + 1))
 fi
 
 # Check LiveKit proxy in Caddyfile
@@ -274,14 +314,50 @@ if grep -q "livekit-sfu" Caddyfile 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Caddy configured to proxy LiveKit SFU"
 else
     echo -e "${RED}✗${NC} Caddy missing LiveKit SFU proxy configuration"
-    ((ERRORS++))
+    ERRORS=$((ERRORS + 1))
 fi
 
-if grep -q "lk-jwt" Caddyfile 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} Caddy configured to proxy LiveKit JWT service"
+echo -e "\n${BLUE}9. Checking post-quantum TLS...${NC}"
+
+if grep -q '^(tls_pq_strict) {' Caddyfile 2>/dev/null && grep -q '^[[:blank:]]*import tls_pq_strict' Caddyfile 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} :443 is post-quantum only (TLS 1.3 + X25519MLKEM768)"
 else
-    echo -e "${RED}✗${NC} Caddy missing LiveKit JWT service proxy"
-    ((ERRORS++))
+    echo -e "${YELLOW}⚠${NC}  :443 still accepts classical key exchange - run: sudo ./pqc-migrate.sh auto"
+    WARNINGS=$((WARNINGS + 1))
+fi
+
+fed_port=$(sed -nE 's/^[^#[:space:]]+:([0-9]+) [{]$/\1/p' Caddyfile 2>/dev/null | grep -vx 443 | head -n 1 || true)
+if awk -v p=":${fed_port:-8448} {" 'index($0, p) && /^[^#[:space:]]/ {f=1; next} /^}/ {f=0} f && /protocols tls1.3/ {found=1} END {exit !found}' Caddyfile 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} Federation port ${fed_port:-8448} is TLS 1.3 (classical groups kept for other servers)"
+else
+    echo -e "${YELLOW}⚠${NC}  Federation port ${fed_port:-8448} still accepts TLS 1.2"
+    WARNINGS=$((WARNINGS + 1))
+fi
+
+if grep -q '^no-tlsv1_2' coturn.conf 2>/dev/null; then
+    echo -e "${GREEN}✓${NC} TURNS is TLS 1.3 only"
+else
+    echo -e "${YELLOW}⚠${NC}  TURNS still accepts TLS 1.2 (no-tlsv1_2 missing in coturn.conf)"
+    WARNINGS=$((WARNINGS + 1))
+fi
+if grep -qE '^no-tlsv1(_1)?$' coturn.conf 2>/dev/null; then
+    echo -e "${YELLOW}⚠${NC}  coturn.conf has no-tlsv1 / no-tlsv1_1 - removed from coturn (TLS 1.0/1.1 are off by default)"
+    WARNINGS=$((WARNINGS + 1))
+fi
+
+# After :443 goes post-quantum only, servers without PQ cannot read the well-known:
+# federation must be announced on the federation port, which they also find without it
+ms_port=$(sed -nE 's/.*"m\.server" *: *"[^":]+:([0-9]+)".*/\1/p' wellknown/matrix/server 2>/dev/null)
+tw_port=$(sed -nE 's/^server *= *"[^":]+:([0-9]+)"/\1/p' tuwunel.toml 2>/dev/null | head -n 1)
+if [[ -n $fed_port && $ms_port == "$fed_port" && $tw_port == "$fed_port" ]]; then
+    echo -e "${GREEN}✓${NC} m.server announces the federation port $fed_port (well-known and tuwunel.toml)"
+else
+    echo -e "${RED}✗${NC} m.server must announce the federation port ${fed_port:-?}: well-known says ${ms_port:-?}, tuwunel.toml says ${tw_port:-?}"
+    ERRORS=$((ERRORS + 1))
+fi
+if [[ -n $fed_port && $fed_port != 8448 ]]; then
+    echo -e "${YELLOW}⚠${NC}  Federation on $fed_port, not 8448: add DNS SRV _matrix-fed._tcp.<domain> -> $fed_port"
+    WARNINGS=$((WARNINGS + 1))
 fi
 
 # Summary

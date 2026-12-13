@@ -65,19 +65,38 @@
   ansible.builtin.debug:
     msg: "{{ '✓ Well-known delegation is working' if wellknown_test.rc == 0 else '✗ Well-known not responding' }}"
 
-- name: Test LiveKit JWT service
+- name: Test native MatrixRTC (Tuwunel issues LiveKit tokens)
   ansible.builtin.shell: >
     docker compose exec -T caddy
-    curl -f -s -o /dev/null -w '%{http_code}' http://livekit-jwt:{{ livekit_jwt_port }}/
+    wget -q -O - http://tuwunel:{{ tuwunel_port }}/_matrix/client/versions
   args:
     chdir: "{{ matrix_install_dir }}"
-  register: livekit_jwt_test
+  register: matrixrtc_test
   changed_when: false
   failed_when: false
 
-- name: Report LiveKit JWT status
+- name: Report MatrixRTC status
   ansible.builtin.debug:
-    msg: "{{ '✓ LiveKit JWT service is reachable' if livekit_jwt_test.rc == 0 else '⚠ LiveKit JWT service not responding (may still be starting)' }}"
+    msg: "{{ '✓ Tuwunel announces native MatrixRTC (msc4195)' if 'org.matrix.msc4195.stable' in matrixrtc_test.stdout else '⚠ Tuwunel does not announce native MatrixRTC - check [global.livekit] in tuwunel.toml' }}"
+
+# OpenSSL >= 3.5 client (the host's may be older); a classical-only client must be refused
+- name: Test post-quantum TLS on :443
+  ansible.builtin.shell: >
+    docker run --rm --network host curlimages/curl:latest -s -o /dev/null -m 10
+    --resolve {{ matrix_domain }}:443:127.0.0.1 --curves X25519MLKEM768
+    https://{{ matrix_domain }}/_matrix/client/versions
+    && ! docker run --rm --network host curlimages/curl:latest -s -o /dev/null -m 10
+    --resolve {{ matrix_domain }}:443:127.0.0.1 --curves X25519:P-256
+    https://{{ matrix_domain }}/_matrix/client/versions
+  register: pq_test
+  when: tls_post_quantum_only
+  changed_when: false
+  failed_when: false
+
+- name: Report post-quantum TLS status
+  ansible.builtin.debug:
+    msg: "{{ '✓ :443 is post-quantum only (TLS 1.3 + X25519MLKEM768)' if pq_test.rc == 0 else '⚠ :443 is not post-quantum only - check the Caddyfile (tls_pq_strict)' }}"
+  when: tls_post_quantum_only
 
 # ── Coturn TLS cert renewal ───────────────────────────────────────
 # Coturn reads TLS certs at startup only. Caddy renews Let's Encrypt

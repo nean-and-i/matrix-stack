@@ -1,0 +1,206 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Upgrading an lk-jwt-service setup with livekit-native.sh",
+    "output": ".archify/migration.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "op",
+      "label": "Operator"
+    },
+    {
+      "id": "tool",
+      "label": "livekit-native.sh"
+    },
+    {
+      "id": "stack",
+      "label": "Stack (MATRIX_DIR)"
+    },
+    {
+      "id": "rec",
+      "label": "Recovery",
+      "variant": "exception"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "run",
+      "lane": "op",
+      "col": 0,
+      "type": "external",
+      "label": "analyse",
+      "sublabel": "read-only, the default"
+    },
+    {
+      "id": "analyse",
+      "lane": "tool",
+      "col": 1,
+      "type": "security",
+      "label": "Analyse",
+      "sublabel": "checks + proposed diff",
+      "explanation": "Checks that Tuwunel is 2.1 or later, that the LiveKit key and secret match livekit.yaml, that Caddy routes /_tuwunel/*, and that the proposed docker-compose.yml and Caddyfile are valid. Prints a diff of tuwunel.toml, livekit.yaml, docker-compose.yml, Caddyfile and the client well-known with the secret masked."
+    },
+    {
+      "id": "apply",
+      "lane": "op",
+      "col": 2,
+      "type": "external",
+      "label": "apply",
+      "sublabel": "confirm, or --yes"
+    },
+    {
+      "id": "backup",
+      "lane": "stack",
+      "col": 2,
+      "type": "database",
+      "label": "Backup",
+      "sublabel": "backups/livekit-native_*"
+    },
+    {
+      "id": "write",
+      "lane": "tool",
+      "col": 3,
+      "type": "backend",
+      "label": "Write configs",
+      "sublabel": "only files that change"
+    },
+    {
+      "id": "redeploy",
+      "lane": "stack",
+      "col": 4,
+      "type": "backend",
+      "label": "Redeploy",
+      "sublabel": "rm lk-jwt, restart",
+      "explanation": "Removes the livekit-jwt container, recreates tuwunel, reloads Caddy and restarts tuwunel and livekit, which read their config only at start-up."
+    },
+    {
+      "id": "verify",
+      "lane": "tool",
+      "col": 5,
+      "type": "security",
+      "label": "Verify",
+      "sublabel": "msc4195, LiveKit reachable",
+      "explanation": "Container health; org.matrix.msc4195.stable in /_matrix/client/versions; no rtc_foci in the client well-known; LiveKit's API reachable from Tuwunel's network via host-gateway. The webhook endpoint is checked as a warning only."
+    },
+    {
+      "id": "done",
+      "lane": "op",
+      "col": 5,
+      "type": "frontend",
+      "label": "Native MatrixRTC",
+      "sublabel": "test a group call"
+    },
+    {
+      "id": "stop",
+      "lane": "rec",
+      "col": 1,
+      "type": "external",
+      "label": "Nothing changed",
+      "sublabel": "fix the problems"
+    },
+    {
+      "id": "revert",
+      "lane": "rec",
+      "col": 3,
+      "type": "external",
+      "label": "revert [DIR]",
+      "sublabel": "manual, any time"
+    },
+    {
+      "id": "restore",
+      "lane": "rec",
+      "col": 5,
+      "type": "backend",
+      "label": "Restore backup",
+      "sublabel": "lk-jwt-service back"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-run",
+      "from": "run",
+      "to": "analyse",
+      "variant": "default"
+    },
+    {
+      "id": "e-ok",
+      "from": "analyse",
+      "to": "apply",
+      "label": "no problems",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-block",
+      "from": "analyse",
+      "to": "stop",
+      "label": "problems",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e-yes",
+      "from": "apply",
+      "to": "backup",
+      "label": "yes",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-write",
+      "from": "backup",
+      "to": "write",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-deploy",
+      "from": "write",
+      "to": "redeploy",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-verify",
+      "from": "redeploy",
+      "to": "verify",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-done",
+      "from": "verify",
+      "to": "done",
+      "label": "all pass",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-fail",
+      "from": "verify",
+      "to": "restore",
+      "label": "a check fails",
+      "role": "error",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "right"
+    },
+    {
+      "id": "e-deployfail",
+      "from": "redeploy",
+      "to": "restore",
+      "label": "deploy fails",
+      "role": "error",
+      "variant": "security",
+      "toSide": "top"
+    },
+    {
+      "id": "e-manual",
+      "from": "revert",
+      "to": "restore",
+      "variant": "dashed",
+      "toSide": "left"
+    }
+  ]
+}

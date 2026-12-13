@@ -53,3 +53,9 @@ limit:
   max_metadata_size: 64000
   # Max room name length
   max_room_name_length: 256
+
+# Room events to Tuwunel: removes callers who left or were banned
+webhook:
+  api_key: {{ livekit_api_key }}
+  urls:
+    - https://{{ matrix_domain }}/_tuwunel/livekit/webhook

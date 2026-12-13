@@ -1,0 +1,207 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Post-quantum TLS for an older installation (pqc-migrate.sh)",
+    "output": ".archify/pqc-migration.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "legend": {
+      "mode": "hidden"
+    }
+  },
+  "lanes": [
+    {
+      "id": "op",
+      "label": "update.sh / operator"
+    },
+    {
+      "id": "tool",
+      "label": "pqc-migrate.sh"
+    },
+    {
+      "id": "stack",
+      "label": "Stack (MATRIX_DIR)"
+    },
+    {
+      "id": "rec",
+      "label": "Recovery",
+      "variant": "exception"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "update",
+      "lane": "op",
+      "col": 0,
+      "type": "external",
+      "label": "update.sh",
+      "sublabel": "after a healthy update"
+    },
+    {
+      "id": "auto",
+      "lane": "tool",
+      "col": 1,
+      "type": "backend",
+      "label": "auto",
+      "sublabel": "next pending step",
+      "explanation": "Federation still on :443: run the federation step. Federation moved less than 48h ago: wait. Otherwise: enforce. Already post-quantum (every new installation): nothing to do. After a manual revert: leave it off."
+    },
+    {
+      "id": "fed",
+      "lane": "tool",
+      "col": 2,
+      "type": "backend",
+      "label": "federation",
+      "sublabel": "m.server -> :8448"
+    },
+    {
+      "id": "wk",
+      "lane": "stack",
+      "col": 2,
+      "type": "database",
+      "label": "well-known",
+      "sublabel": "+ tuwunel.toml server"
+    },
+    {
+      "id": "wait",
+      "lane": "op",
+      "col": 3,
+      "type": "external",
+      "label": "wait 48h",
+      "sublabel": "remote caches expire"
+    },
+    {
+      "id": "enforce",
+      "lane": "tool",
+      "col": 4,
+      "type": "security",
+      "label": "enforce",
+      "sublabel": "SRV rule, native paths",
+      "explanation": "Refuses a federation port other than 8448 without an SRV record. Checks that :443, Tuwunel -> LiveKit and LiveKit -> Tuwunel already negotiate X25519MLKEM768, then backs up the Caddyfile and coturn.conf."
+    },
+    {
+      "id": "caddy",
+      "lane": "stack",
+      "col": 4,
+      "type": "backend",
+      "label": "Caddy + coturn",
+      "sublabel": ":443 PQ only, TLS 1.3"
+    },
+    {
+      "id": "verify",
+      "lane": "tool",
+      "col": 5,
+      "type": "security",
+      "label": "Verify",
+      "sublabel": "hybrid in, classical out",
+      "explanation": ":443 accepts X25519MLKEM768 and refuses classical and TLS 1.2; :8448 still federates with classical TLS 1.3; TURNS is TLS 1.3 (probed without ALPN); both native MatrixRTC paths connect with the hybrid group only."
+    },
+    {
+      "id": "done",
+      "lane": "op",
+      "col": 5,
+      "type": "frontend",
+      "label": "Post-quantum TLS",
+      "sublabel": "active"
+    },
+    {
+      "id": "revert",
+      "lane": "rec",
+      "col": 1,
+      "type": "external",
+      "label": "revert",
+      "sublabel": "manual: PQ stays off"
+    },
+    {
+      "id": "restore",
+      "lane": "rec",
+      "col": 5,
+      "type": "backend",
+      "label": "Restore files",
+      "sublabel": "TLS as before"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-auto",
+      "from": "update",
+      "to": "auto",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-fed",
+      "from": "auto",
+      "to": "fed",
+      "label": "fed on :443",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-wk",
+      "from": "fed",
+      "to": "wk",
+      "label": "rewrite",
+      "variant": "default"
+    },
+    {
+      "id": "e-wait",
+      "from": "fed",
+      "to": "wait",
+      "label": "verified",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-enforce",
+      "from": "wait",
+      "to": "enforce",
+      "label": "next update",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-caddy",
+      "from": "enforce",
+      "to": "caddy",
+      "label": "write + reload",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-verify",
+      "from": "caddy",
+      "to": "verify",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-done",
+      "from": "verify",
+      "to": "done",
+      "label": "all pass",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e-fail",
+      "from": "verify",
+      "to": "restore",
+      "label": "a check fails",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "e-off",
+      "from": "revert",
+      "to": "auto",
+      "label": "auto skips",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "New installations",
+      "items": [
+        "Start post-quantum: auto has nothing to do",
+        "Federation on 8448 needs no SRV record",
+        "update.sh --no-migrate skips this step"
+      ]
+    }
+  ]
+}

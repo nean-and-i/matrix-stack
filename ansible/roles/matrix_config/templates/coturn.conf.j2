@@ -5,6 +5,11 @@
 # Listening ports
 listening-port={{ coturn_listening_port }}
 tls-listening-port={{ coturn_tls_port }}
+{% if tls_post_quantum_only %}
+# TLS 1.3 only for TURNS (pqc-migrate.sh): hybrid X25519MLKEM768 preferred, classical kept
+# for WebRTC TURN clients. TLS 1.0/1.1 are off by default.
+no-tlsv1_2
+{% endif %}
 
 # Relay ports for media (adjusted to avoid LiveKit SFU range 50000-60000)
 min-port={{ coturn_relay_min_port }}
@@ -35,7 +40,7 @@ pkey=/etc/coturn/caddy-data/caddy/certificates/acme-v02.api.letsencrypt.org-dire
 
 # Security settings
 no-multicast-peers
-no-cli
+# (no-cli removed: coturn 4.18+ dropped the option; the CLI is off unless `cli` is set)
 # Block private IP ranges from being relayed (security)
 denied-peer-ip=0.0.0.0-0.255.255.255
 denied-peer-ip=10.0.0.0-10.255.255.255
@@ -76,8 +81,8 @@ fingerprint
 # Disable software attribute in TURN messages
 no-software-attribute
 
-# Allow TURN over TCP
-tcp-proxy-port={{ coturn_listening_port }}
+# TURN over TCP and TLS are on by default. Never set tcp-proxy-port:
+# it turns the TCP port into a PROXY-protocol port and disables the TLS listener.
 
 # Mobility support
 mobility
@@ -85,6 +90,11 @@ mobility
 # Disable unauthenticated STUN to prevent UDP amplification attacks (Shadowserver CVE)
 # Authenticated TURN users still get mapped-address discovery via TURN allocations.
 no-stun
+
+# Started as root (docker-compose user "0:0") to read this file and the TLS
+# certificate; runs as nobody after initialisation.
+proc-user=nobody
+proc-group=nogroup
 
 # Performance optimizations
 max-bps={{ coturn_max_bps }}

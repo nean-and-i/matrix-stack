@@ -36,13 +36,21 @@
 - [x] Federation fallback changed from 200 to 404 (no info leak to scanners)
 - [x] External Keycloak SSO — `[[global.identity_provider]]` block (tuwunel + Ansible), gated by `keycloak_enabled`
 - [x] Native OIDC auto-activation — Tuwunel next-gen OIDC server (both `identity_provider` + `well_known.client` set)
-- [x] Caddy native-OIDC routing — proxy `/.well-known/openid-configuration` + `/_tuwunel/oidc/*` to Tuwunel before the static well-known file server (first-match-wins)
+- [x] Caddy native-OIDC routing — proxy `/.well-known/openid-configuration` + `/_tuwunel/*` to Tuwunel before the static well-known file server (first-match-wins)
 - [x] Refactored `secrets` role into idempotent stat/generate/write/slurp steps
 - [x] Suppressed 💕 new-user display-name suffix (`new_user_displayname_suffix = ""`)
 - [x] Dropped coturn IPv6 `external-ip` — deployment defaults are now IPv4-only (IPv6 optional)
 - [x] element-config.json: identity server → matrix.org, removed stale scalar-staging widget URL
 - [x] Documentation — added `docs/keycloak-integration.md`; reconciled README + Keycloak doc with actual code (secret mechanism, native OIDC, IPv6, file tree)
 - [x] Added `LIVEKIT_FULL_ACCESS_HOMESERVERS` to `livekit-jwt` (root `docker-compose.yml` + Ansible template), synced to `verify-config.sh` and README
+- [x] Native MatrixRTC (Tuwunel 2.1+): Tuwunel issues membership-checked LiveKit tokens, lk-jwt-service removed (root configs, Ansible templates, setup/update/verify scripts, diagram, README); `livekit-native.sh` migrates existing stacks
+- [x] `verify-config.sh` stopped at its first warning (`((WARNINGS++))` under `set -e`) - now runs every check
+- [x] Post-quantum TLS by default: :443 TLS 1.3 + X25519MLKEM768 only, :8448 and TURNS TLS 1.3 with classical kept, `m.server` on :8448 (root configs, Ansible `tls_post_quantum_only`, setup/verify scripts, README, diagrams)
+- [x] `pqc-migrate.sh`: native MatrixRTC paths checked over :443, federation port read from the Caddyfile, SRV guard for ports other than 8448, `auto` mode, revert undoes only its own edits and is respected by `update.sh`
+- [x] `update.sh` migrates older installs after a healthy update: coturn repair, `livekit-native.sh apply`, `pqc-migrate.sh auto` (`--no-migrate` to skip)
+- [x] Coturn read neither its config nor the certificate (image runs as `nobody`): now starts as root and drops via `proc-user`; removed `tcp-proxy-port`, which disabled TURNS and broke TURN over TCP
+- [x] TURNS probes use `--no-alpn` (coturn refuses curl's HTTP ALPN); dropped `no-tlsv1` / `no-tlsv1_1`, no longer coturn options
+- [x] Host-side HTTPS checks (setup.sh, docs) use an OpenSSL 3.5 curl container: the host's curl can't reach a post-quantum-only :443
 
 ## Open
 
@@ -87,6 +95,6 @@
 - **Single-server only** — no distributed deployments yet
 - **RocksDB** — limited to single machine, not horizontally scalable
 - **No built-in monitoring** — requires external tools (Prometheus, etc.)
-- **Backup** — manual process only (created by `update.sh`)
+- **Backup** — only taken by `update.sh` (configs, secrets, volume snapshots); no scheduled backups
 - **Rate limiting** — not yet implemented in Caddy
 - **IPv6** — disabled by default (coturn `external-ip` dropped, `matrix_server_ipv6` commented out); requires manual re-enable across configs

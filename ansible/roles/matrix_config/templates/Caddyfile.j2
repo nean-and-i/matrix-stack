@@ -6,8 +6,21 @@
 	email {{ matrix_admin_email }}
 }
 
+{% if tls_post_quantum_only %}
+# Post-quantum only: TLS 1.3 + hybrid ML-KEM key exchange (pqc-migrate.sh)
+(tls_pq_strict) {
+	tls {
+		protocols tls1.3
+		curves x25519mlkem768
+	}
+}
+
+{% endif %}
 # Main site - Matrix client API, well-known, Element Web, LiveKit
 {{ matrix_domain }} {
+{% if tls_post_quantum_only %}
+	import tls_pq_strict
+{% endif %}
 	# Security headers
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	header X-Content-Type-Options "nosniff"
@@ -34,13 +47,6 @@
 		header Access-Control-Max-Age "3600"
 		respond 204
 	}
-
-    # ── LiveKit JWT Service (Element Call token generation) ────────
-    # Element Call requests LiveKit tokens from this endpoint.
-    # The JWT service validates Matrix auth and issues LiveKit JWTs.
-    handle_path /lk-jwt/* {
-            reverse_proxy livekit-jwt:{{ livekit_jwt_port }}
-    }
 
     # ── LiveKit SFU WebSocket (video/audio signaling) ─────────────
     # Element Call connects here for group call signaling.
@@ -71,7 +77,8 @@
 		}
 	}
 
-	# Tuwunel OIDC endpoints (authorize, token, jwks, registration, userinfo, etc.)
+	# Tuwunel endpoints under /_tuwunel/ (OIDC authorize, token, jwks, registration,
+	# userinfo; since Tuwunel 2.1 also the SSO callback /_tuwunel/sso/callback/<id>)
 	# IMPORTANT: /.well-known/openid-configuration must be routed here too, and this
 	# block must come BEFORE the static "Well-known delegation for Matrix" block below,
 	# since Caddy uses first-match-wins routing. Tuwunel's next-gen OIDC server (activated
@@ -80,7 +87,7 @@
 	# if the static file_server matches first, this request 404s instead of reaching Tuwunel,
 	# which breaks native OIDC "Sign In" while leaving the legacy SSO "Register" flow (which
 	# only needs /_matrix/client/v3/login/sso/redirect/*, already proxied above) unaffected.
-	@oidc path /.well-known/openid-configuration /_tuwunel/oidc/*
+	@oidc path /.well-known/openid-configuration /_tuwunel/*
 	handle @oidc {
             reverse_proxy tuwunel:8008 {
                     header_up X-Forwarded-For {remote_host}
@@ -123,6 +130,12 @@
 
 # Matrix Federation API (port {{ caddy_federation_port }})
 {{ matrix_domain }}:{{ caddy_federation_port }} {
+{% if tls_post_quantum_only %}
+	# TLS 1.3 only; classical groups stay so every federating server can connect (pqc-migrate.sh)
+	tls {
+		protocols tls1.3
+	}
+{% endif %}
 	# Security headers
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	header X-Content-Type-Options "nosniff"

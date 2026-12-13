@@ -223,7 +223,8 @@ See [Ansible Deployment](#ansible-deployment) below.
 As explained in the [Architecture Overview](#native-oidc-vs-legacy-sso--and-why-caddy-routing-matters),
 enabling the identity provider activates Tuwunel's native OIDC server, whose
 discovery document lives at `/.well-known/openid-configuration`. Your reverse
-proxy **must** route that path and `/_tuwunel/oidc/*` to Tuwunel **before** any
+proxy **must** route that path and `/_tuwunel/*` (OIDC endpoints and, since
+Tuwunel 2.1, the SSO callback) to Tuwunel **before** any
 static `/.well-known/*` file handler.
 
 **The Caddyfile in this repo already does this** — no action needed if you
@@ -235,7 +236,7 @@ The required Caddy block, which must appear **before** the
 
 ```caddy
 # Tuwunel OIDC endpoints — must be matched before the static well-known handler
-@oidc path /.well-known/openid-configuration /_tuwunel/oidc/*
+@oidc path /.well-known/openid-configuration /_tuwunel/*
 handle @oidc {
     reverse_proxy tuwunel:8008 {
         header_up X-Forwarded-For {remote_host}
@@ -246,8 +247,13 @@ handle @oidc {
 
 To confirm the discovery document is reachable (should return JSON, not 404):
 
+Port 443 is post-quantum only, so use a TLS client with X25519MLKEM768:
+`pqcurl` is `docker run --rm --network host curlimages/curl:latest` (see the
+README's Health Checks). The curl of Ubuntu 24.04 or macOS fails the handshake.
+Keycloak itself (`auth.example.com`) is not affected.
+
 ```bash
-curl -s https://YOUR_DOMAIN/.well-known/openid-configuration | jq .issuer
+pqcurl -s https://YOUR_DOMAIN/.well-known/openid-configuration | jq .issuer
 ```
 
 ---
@@ -295,7 +301,7 @@ discovery succeeds you should see no errors related to the provider.
 ### 6.1 Check Login Flows
 
 ```bash
-curl -s https://YOUR_DOMAIN/_matrix/client/v3/login | jq
+pqcurl -s https://YOUR_DOMAIN/_matrix/client/v3/login | jq
 ```
 
 You should see `m.login.sso` in the `flows` array and your Keycloak
@@ -508,7 +514,7 @@ To disable Keycloak SSO and return to password-only login:
    ```
 4. Verify:
    ```bash
-   curl -s https://YOUR_DOMAIN/_matrix/client/v3/login | jq
+   pqcurl -s https://YOUR_DOMAIN/_matrix/client/v3/login | jq
    ```
    The response should no longer contain `m.login.sso`.
 

@@ -40,6 +40,12 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1"
 }
 
+# Port 443 is post-quantum only (TLS 1.3 + X25519MLKEM768). The host's curl may
+# use OpenSSL < 3.5 (Ubuntu 24.04: 3.0) and fail the handshake; this one has 3.5+.
+pq_curl() {
+    docker run --rm --network host curlimages/curl:latest "$@"
+}
+
 check_root() {
     if [[ $EUID -ne 0 ]]; then
         log_error "This script must be run as root"
@@ -196,12 +202,12 @@ generate_secrets() {
         log_info "✓ LiveKit credentials set in livekit.yaml"
     fi
 
-    # Update docker-compose.yml with LiveKit credentials (for lk-jwt-service)
-    if grep -q "PLACEHOLDER_LIVEKIT_KEY" "$MATRIX_DIR/docker-compose.yml" 2>/dev/null; then
-        sed -i.bak "s|PLACEHOLDER_LIVEKIT_KEY|${LIVEKIT_KEY}|g" "$MATRIX_DIR/docker-compose.yml"
-        sed -i.bak "s|PLACEHOLDER_LIVEKIT_SECRET|${LIVEKIT_SECRET}|g" "$MATRIX_DIR/docker-compose.yml"
-        rm -f "$MATRIX_DIR/docker-compose.yml.bak"
-        log_info "✓ LiveKit credentials set in docker-compose.yml"
+    # Tuwunel issues the LiveKit tokens itself ([global.livekit]), with the same key
+    if grep -q "PLACEHOLDER_LIVEKIT_KEY" "$MATRIX_DIR/tuwunel.toml" 2>/dev/null; then
+        sed -i.bak "s|PLACEHOLDER_LIVEKIT_KEY|${LIVEKIT_KEY}|g" "$MATRIX_DIR/tuwunel.toml"
+        sed -i.bak "s|PLACEHOLDER_LIVEKIT_SECRET|${LIVEKIT_SECRET}|g" "$MATRIX_DIR/tuwunel.toml"
+        rm -f "$MATRIX_DIR/tuwunel.toml.bak"
+        log_info "✓ LiveKit credentials set in tuwunel.toml"
     fi
 
     log_info "Secrets generated and injected into configuration files"
@@ -307,9 +313,9 @@ run_health_checks() {
     if docker compose exec -T caddy curl -f -s http://tuwunel:8008/_matrix/client/versions > /dev/null 2>&1; then
         log_info "✓ Matrix Client API is responding (internal)"
         # Try external HTTPS if available
-        if curl -f -s -k https://$DOMAIN/_matrix/client/versions > /dev/null 2>&1; then
+        if pq_curl -f -s -k https://$DOMAIN/_matrix/client/versions > /dev/null 2>&1; then
             log_info "✓ Matrix Client API is responding (external HTTPS)"
-            curl -s -k https://$DOMAIN/_matrix/client/versions | jq 2>/dev/null || true
+            pq_curl -s -k https://$DOMAIN/_matrix/client/versions | jq 2>/dev/null || true
         else
             log_warn "⚠ External HTTPS not yet configured (normal during initial setup)"
         fi
@@ -321,9 +327,9 @@ run_health_checks() {
     log_info "Testing Matrix Federation API..."
     if docker compose exec -T caddy curl -f -s http://tuwunel:8008/_matrix/federation/v1/version > /dev/null 2>&1; then
         log_info "✓ Matrix Federation API is responding (internal)"
-        if curl -f -s -k https://$DOMAIN:8448/_matrix/federation/v1/version > /dev/null 2>&1; then
+        if pq_curl -f -s -k https://$DOMAIN:8448/_matrix/federation/v1/version > /dev/null 2>&1; then
             log_info "✓ Matrix Federation API is responding (external)"
-            curl -s -k https://$DOMAIN:8448/_matrix/federation/v1/version | jq 2>/dev/null || true
+            pq_curl -s -k https://$DOMAIN:8448/_matrix/federation/v1/version | jq 2>/dev/null || true
         else
             log_warn "⚠ External federation not yet configured"
         fi
@@ -336,7 +342,7 @@ run_health_checks() {
     if docker compose exec -T caddy curl -f -s http://localhost/.well-known/matrix/server > /dev/null 2>&1; then
         log_info "✓ Well-known server delegation is working (internal)"
         docker compose exec -T caddy curl -s http://localhost/.well-known/matrix/server | jq 2>/dev/null || true
-        if curl -f -s -k https://$DOMAIN/.well-known/matrix/server > /dev/null 2>&1; then
+        if pq_curl -f -s -k https://$DOMAIN/.well-known/matrix/server > /dev/null 2>&1; then
             log_info "✓ Well-known server delegation is working (external)"
         fi
     else
@@ -346,7 +352,7 @@ run_health_checks() {
     if docker compose exec -T caddy curl -f -s http://localhost/.well-known/matrix/client > /dev/null 2>&1; then
         log_info "✓ Well-known client delegation is working (internal)"
         docker compose exec -T caddy curl -s http://localhost/.well-known/matrix/client | jq 2>/dev/null || true
-        if curl -f -s -k https://$DOMAIN/.well-known/matrix/client > /dev/null 2>&1; then
+        if pq_curl -f -s -k https://$DOMAIN/.well-known/matrix/client > /dev/null 2>&1; then
             log_info "✓ Well-known client delegation is working (external)"
         fi
     else
@@ -381,6 +387,10 @@ main() {
     log_info "  - Client API: https://$DOMAIN"
     log_info "  - Federation: https://$DOMAIN:8448"
     log_info "  - Element Web: https://$DOMAIN/"
+    log_info ""
+    log_info "TLS: :443 is post-quantum only (TLS 1.3 + hybrid X25519MLKEM768);"
+    log_info "     :8448 and TURNS :5349 accept TLS 1.3 with classical groups too."
+    log_info "     Check with: sudo ./pqc-migrate.sh status"
     log_info ""
     log_info "================================"
     log_info "IMPORTANT: Save These Secrets!"
